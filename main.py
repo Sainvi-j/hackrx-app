@@ -29,9 +29,17 @@ if PINECONE_INDEX_NAME not in pc.list_indexes().names():
     )
 index = pc.Index(PINECONE_INDEX_NAME)
 
-tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
-embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
-qa_model = pipeline("question-answering", model="sentence-transformers/all-MiniLM-L6-v2")
+tokenizer = None
+embed_model = None
+qa_model = None
+
+def init_models():
+    global tokenizer, embed_model, qa_model
+    if tokenizer is None:
+        tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
+        embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
+        qa_model = pipeline("question-answering", model="sentence-transformers/all-MiniLM-L6-v2")
+        logger.info("Models initialized")
 
 class QueryRequest(BaseModel):
     documents: str
@@ -43,13 +51,17 @@ class QueryResponse(BaseModel):
 def extract_text_from_pdf(url: str) -> str:
     start_time = time.time()
     try:
-        response = requests.get(url)
-        response.raise_for_status()
-        with open("temp.pdf", "wb") as f:
-            f.write(response.content)
-        reader = PdfReader("temp.pdf")
+        if url.startswith("file://"):
+            reader = PdfReader(url.replace("file://", ""))
+        else:
+            response = requests.get(url)
+            response.raise_for_status()
+            with open("temp.pdf", "wb") as f:
+                f.write(response.content)
+            reader = PdfReader("temp.pdf")
         text = "".join(page.extract_text() or "" for page in reader.pages)
-        os.remove("temp.pdf")
+        if not url.startswith("file://"):
+            os.remove("temp.pdf")
         logger.info(f"PDF extraction took {time.time() - start_time:.2f}s")
         return text
     except Exception as e:
@@ -86,13 +98,13 @@ def process_and_embed_document(text: str, doc_id: str):
     if existing["matches"]:
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
-
-    chunk_size = 200
-    chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-50)]
-    batch_size = 8
+    chunk_size = 100
+    chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-25)]
+    batch_size = 4
+    init_models()  # Load models only when needed
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
-        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=512)
+        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=128)
         with torch.no_grad():
             embeddings = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()
         vectors = [
@@ -104,7 +116,8 @@ def process_and_embed_document(text: str, doc_id: str):
 
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
-    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=512)
+    init_models()  # Load models only when needed
+    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=128)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
     results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
@@ -127,18 +140,27 @@ def process_query(query: str, relevant_chunks: List[dict]) -> str:
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
     start_time = time.time()
     expected_token = f"Bearer {os.environ.get('HACKRX_BEARER_TOKEN')}"
+    logger.info(f"Received Authorization: {authorization}, Expected: {expected_token}")
     if authorization != expected_token:
         raise HTTPException(status_code=401, detail="Invalid authorization token")
     doc_url = request.documents
     file_extension = os.path.splitext(urlparse(doc_url).path)[1].lower()
-    if file_extension == ".pdf":
-        text = extract_text_from_pdf(doc_url)
-    elif file_extension == ".docx":
-        text = extract_text_from_docx(doc_url)
-    else:
-        raise HTTPException(status_code=400, detail="Unsupported file format")
     doc_id = get_doc_id(doc_url)
-    process_and_embed_document(text, doc_id)
+    # Check if document is already embedded
+    existing = index.query(
+        vector=[0] * 384,
+        top_k=1,
+        filter={"doc_id": doc_id},
+        include_metadata=True
+    )
+    if not existing["matches"]:
+        if file_extension == ".pdf":
+            text = extract_text_from_pdf(doc_url)
+        elif file_extension == ".docx":
+            text = extract_text_from_docx(doc_url)
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported file format")
+        process_and_embed_document(text, doc_id)
     answers = []
     for question in request.questions:
         relevant_chunks = semantic_search(question)
