@@ -87,9 +87,9 @@ def process_and_embed_document(text: str, doc_id: str):
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
 
-    chunk_size = 300
+    chunk_size = 200
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-50)]
-    batch_size = 16
+    batch_size = 8
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
         inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=512)
