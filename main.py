@@ -12,11 +12,17 @@ from pinecone import Pinecone, ServerlessSpec
 import requests
 from urllib.parse import urlparse
 import logging
+import psutil 
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LLM-Powered Query-Retrieval System")
+
+@app.get("/")
+@app.head("/")
+async def health_check():
+    return {"status": "ok"}
 
 PINECONE_INDEX_NAME = "policy-index"
 pc = Pinecone(api_key=os.environ["PINECONE_API_KEY"])
@@ -36,9 +42,11 @@ qa_model = None
 def init_models():
     global tokenizer, embed_model, qa_model
     if tokenizer is None:
+        logger.info(f"Memory before model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
         tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
         embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
         qa_model = pipeline("question-answering", model="sentence-transformers/all-MiniLM-L6-v2")
+        logger.info(f"Memory after model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
         logger.info("Models initialized")
 
 class QueryRequest(BaseModel):
@@ -135,6 +143,8 @@ def process_query(query: str, relevant_chunks: List[dict]) -> str:
     explanation = f"Answer: {answer} (Confidence: {score:.2f}). Based on document context: {context[:200]}..."
     logger.info(f"Query processing took {time.time() - start_time:.2f}s")
     return explanation
+
+logger.info(f"Starting uvicorn on port {os.environ.get('PORT', 'unknown')}")
 
 @app.post("/hackrx/run", response_model=QueryResponse)
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
