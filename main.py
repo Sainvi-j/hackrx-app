@@ -106,13 +106,13 @@ def process_and_embed_document(text: str, doc_id: str):
     if existing["matches"]:
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
-    chunk_size = 100
+    chunk_size = 50
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-25)]
-    batch_size = 4
+    batch_size = 2
     init_models()  # Load models only when needed
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
-        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=128)
+        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=64)
         with torch.no_grad():
             embeddings = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()
         vectors = [
@@ -125,11 +125,13 @@ def process_and_embed_document(text: str, doc_id: str):
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
     init_models()  # Load models only when needed
-    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=128)
+    logger.info(f"Memory before semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
+    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=64)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
     results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
     logger.info(f"Semantic search took {time.time() - start_time:.2f}s")
+    logger.info(f"Memory after semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     return results["matches"]
 
 def process_query(query: str, relevant_chunks: List[dict]) -> str:
@@ -149,6 +151,7 @@ logger.info(f"Starting uvicorn on port {os.environ.get('PORT', 'unknown')}")
 @app.post("/hackrx/run", response_model=QueryResponse)
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
     start_time = time.time()
+    logger.info(f"Memory before request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     expected_token = f"Bearer {os.environ.get('HACKRX_BEARER_TOKEN')}"
     logger.info(f"Received Authorization: {authorization}, Expected: {expected_token}")
     if authorization != expected_token:
@@ -177,6 +180,7 @@ async def run_query(request: QueryRequest, authorization: str = Header(...)):
         answer = process_query(question, relevant_chunks)
         answers.append(answer)
     logger.info(f"Total request took {time.time() - start_time:.2f}s")
+    logger.info(f"Memory after request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     return QueryResponse(answers=answers)
 
 if __name__ == "__main__":
