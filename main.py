@@ -43,11 +43,15 @@ def init_models():
     global tokenizer, embed_model, qa_model
     if tokenizer is None:
         logger.info(f"Memory before model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
-        tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
-        embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
-        qa_model = pipeline("question-answering", model="sentence-transformers/all-MiniLM-L6-v2")
-        logger.info(f"Memory after model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
-        logger.info("Models initialized")
+        try:
+            tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2", model_max_length=32)
+            embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
+            qa_model = pipeline("question-answering", model="distilbert-base-uncased-distilled-squad")
+            logger.info(f"Memory after model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
+            logger.info("Models initialized")
+        except Exception as e:
+            logger.error(f"Model initialization failed: {e}")
+            raise
 
 class QueryRequest(BaseModel):
     documents: str
@@ -107,7 +111,7 @@ def process_and_embed_document(text: str, doc_id: str):
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
     chunk_size = 25
-    chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-25)]
+    chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-6)]
     batch_size = 1
     init_models() 
     for i in range(0, len(chunks), batch_size):
@@ -125,15 +129,20 @@ def process_and_embed_document(text: str, doc_id: str):
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
     init_models() 
+    logger.info(f"Memory before semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=32)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
     results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
     logger.info(f"Semantic search took {time.time() - start_time:.2f}s")
+    logger.info(f"Memory after semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     return results["matches"]
+
+logger.info(f"Starting uvicorn on port {os.environ.get('PORT', '8000')}")
 
 def process_query(query: str, relevant_chunks: List[dict]) -> str:
     start_time = time.time()
+    logger.info(f"Memory before request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     context = "\n".join(chunk["metadata"]["text"] for chunk in relevant_chunks)
     if not context:
         return "No relevant information found in the document."
@@ -156,7 +165,7 @@ async def run_query(request: QueryRequest, authorization: str = Header(...)):
     doc_url = request.documents
     file_extension = os.path.splitext(urlparse(doc_url).path)[1].lower()
     doc_id = get_doc_id(doc_url)
-   
+    logger.info(f"Processing document ID: {doc_id}")
     existing = index.query(
         vector=[0] * 384,
         top_k=1,
@@ -177,8 +186,11 @@ async def run_query(request: QueryRequest, authorization: str = Header(...)):
         answer = process_query(question, relevant_chunks)
         answers.append(answer)
     logger.info(f"Total request took {time.time() - start_time:.2f}s")
+    logger.info(f"Memory after request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     return QueryResponse(answers=answers)
 
 if __name__ == "__main__":
     import uvicorn
+    port = int(os.environ.get("PORT", 8000))
+    logger.info(f"Running uvicorn on port {port}")
     uvicorn.run(app, host="0.0.0.0", port=8000)
