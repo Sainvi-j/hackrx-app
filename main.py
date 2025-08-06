@@ -110,7 +110,7 @@ def process_and_embed_document(text: str, doc_id: str):
     if existing["matches"]:
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
-    chunk_size = 25
+    chunk_size = 20
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-6)]
     batch_size = 1
     init_models() 
