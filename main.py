@@ -106,13 +106,13 @@ def process_and_embed_document(text: str, doc_id: str):
     if existing["matches"]:
         logger.info(f"Document {doc_id} already embedded, skipping. Cache check took {time.time() - start_time:.2f}s")
         return
-    chunk_size = 100
+    chunk_size = 25
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-25)]
-    batch_size = 4
+    batch_size = 1
     init_models() 
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
-        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=128)
+        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=32)
         with torch.no_grad():
             embeddings = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()
         vectors = [
@@ -125,7 +125,7 @@ def process_and_embed_document(text: str, doc_id: str):
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
     init_models() 
-    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=128)
+    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=32)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
     results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
