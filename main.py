@@ -4,7 +4,7 @@ import time
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel
 from typing import List
-from PyPDF2 import PdfReader  # Switched to PyPDF2
+from PyPDF2 import PdfReader 
 import docx
 from transformers import pipeline, AutoTokenizer, AutoModel
 import torch
@@ -109,7 +109,7 @@ def process_and_embed_document(text: str, doc_id: str):
     chunk_size = 100
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-25)]
     batch_size = 4
-    init_models()  # Load models only when needed
+    init_models() 
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
         inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=128)
@@ -124,7 +124,7 @@ def process_and_embed_document(text: str, doc_id: str):
 
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
-    init_models()  # Load models only when needed
+    init_models() 
     inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=128)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
@@ -156,7 +156,7 @@ async def run_query(request: QueryRequest, authorization: str = Header(...)):
     doc_url = request.documents
     file_extension = os.path.splitext(urlparse(doc_url).path)[1].lower()
     doc_id = get_doc_id(doc_url)
-    # Check if document is already embedded
+   
     existing = index.query(
         vector=[0] * 384,
         top_k=1,
