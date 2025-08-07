@@ -1,0 +1,17 @@
+app = "hackrx-app"
+primary_region = "iad"  # Virginia, US
+
+[env]
+  PORT = "10000"
+  PINECONE_API_KEY = "pcsk_3hWiAm_5mrHcSJEn3ckevNBypiSxGvcc4F79i36abyzMMPnCTVYjkoB4tGDjwNcFzpNLDd"
+  HACKRX_BEARER_TOKEN = "a94a6a800b016a6a0e699ab7602a39de8003226322eb2d849a10ffd7e08eed6d"
+
+[[services]]
+  internal_port = 10000
+  protocol = "tcp"
+  [[services.ports]]
+    port = 443
+    handlers = ["http"]
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
