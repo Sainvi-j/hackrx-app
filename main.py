@@ -155,7 +155,7 @@ def process_query(query: str, relevant_chunks: List[dict]) -> str:
 
 logger.info(f"Starting uvicorn on port {os.environ.get('PORT', 'unknown')}")
 
-@app.post("/hackrx/run", response_model=QueryResponse)
+@app.post("/api/v1/hackrx/run", response_model=QueryResponse)
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
     start_time = time.time()
     expected_token = f"Bearer {os.environ.get('HACKRX_BEARER_TOKEN')}"
