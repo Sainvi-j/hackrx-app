@@ -67,11 +67,11 @@ def extract_text_from_pdf(url: str) -> str:
         response.raise_for_status()
         with pdfplumber.open(response.raw) as pdf:
             text = "".join(page.extract_text() or "" for page in pdf.pages)
-        logger.info(f"PDF extraction took {time.time() - start_time:.2f}s")
+        logger.info(f"PDF extraction successful, took {time.time() - start_time:.2f}s, pages: {len(pdf.pages)}")
         return text
     except Exception as e:
-        logger.error(f"PDF error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to process PDF")
+        logger.error(f"PDF extraction failed: {e}")
+        raise HTTPException(status_code=500, detail=f"PDF processing failed: {e}")
 
 def extract_text_from_docx(url: str) -> str:
     start_time = time.time()
@@ -120,13 +120,15 @@ def process_and_embed_document(text: str, doc_id: str):
     logger.info(f"Embedded {len(chunks)} chunks for document {doc_id} in {time.time() - start_time:.2f}s")
 
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
+    global tokenizer, embed_model
+    if tokenizer is None:
+        init_models()
     start_time = time.time()
-    init_models()
     logger.info(f"Memory before semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
     inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=16)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
-    for attempt in range(3):  # Retry limit
+    for attempt in range(3):
         try:
             results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
             logger.info(f"Semantic search took {time.time() - start_time:.2f}s")
@@ -137,12 +139,12 @@ def semantic_search(query: str, top_k: int = 1) -> List[dict]:
             if attempt == 2:
                 raise
             time.sleep(1)
-    return []  # Fallback
+    return []
 
 def process_query(query: str, relevant_chunks: List[dict]) -> str:
     start_time = time.time()
     logger.info(f"Memory before request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
-    if psutil.virtual_memory().percent > 90:
+    if psutil.virtual_memory().percent > 95:
         raise HTTPException(status_code=500, detail="Memory overload")
     context = "\n".join(chunk["metadata"]["text"] for chunk in relevant_chunks)
     if not context:
