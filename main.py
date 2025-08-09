@@ -4,7 +4,7 @@ import time
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel
 from typing import List
-from PyPDF2 import PdfReader 
+import pdfplumber
 import docx
 from transformers import pipeline, AutoTokenizer, AutoModel
 import torch
@@ -12,7 +12,7 @@ from pinecone import Pinecone, ServerlessSpec
 import requests
 from urllib.parse import urlparse
 import logging
-import psutil 
+import psutil
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -63,17 +63,10 @@ class QueryResponse(BaseModel):
 def extract_text_from_pdf(url: str) -> str:
     start_time = time.time()
     try:
-        if url.startswith("file://"):
-            reader = PdfReader(url.replace("file://", ""))
-        else:
-            response = requests.get(url)
-            response.raise_for_status()
-            with open("temp.pdf", "wb") as f:
-                f.write(response.content)
-            reader = PdfReader("temp.pdf")
-        text = "".join(page.extract_text() or "" for page in reader.pages)
-        if not url.startswith("file://"):
-            os.remove("temp.pdf")
+        response = requests.get(url, timeout=5)
+        response.raise_for_status()
+        with pdfplumber.open(response.raw) as pdf:
+            text = "".join(page.extract_text() or "" for page in pdf.pages)
         logger.info(f"PDF extraction took {time.time() - start_time:.2f}s")
         return text
     except Exception as e:
@@ -83,7 +76,7 @@ def extract_text_from_pdf(url: str) -> str:
 def extract_text_from_docx(url: str) -> str:
     start_time = time.time()
     try:
-        response = requests.get(url)
+        response = requests.get(url, timeout=5)
         response.raise_for_status()
         with open("temp.docx", "wb") as f:
             f.write(response.content)
@@ -113,7 +106,7 @@ def process_and_embed_document(text: str, doc_id: str):
     chunk_size = 15
     chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size-6)]
     batch_size = 1
-    init_models() 
+    init_models()
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
         inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=16)
@@ -128,21 +121,29 @@ def process_and_embed_document(text: str, doc_id: str):
 
 def semantic_search(query: str, top_k: int = 1) -> List[dict]:
     start_time = time.time()
-    init_models() 
+    init_models()
     logger.info(f"Memory before semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
-    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=32)
+    inputs = tokenizer(query, return_tensors="pt", padding=True, truncation=True, max_length=16)
     with torch.no_grad():
         query_embedding = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()[0]
-    results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
-    logger.info(f"Semantic search took {time.time() - start_time:.2f}s")
-    logger.info(f"Memory after semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
-    return results["matches"]
-
-logger.info(f"Starting uvicorn on port {os.environ.get('PORT', '8000')}")
+    for attempt in range(3):  # Retry limit
+        try:
+            results = index.query(vector=query_embedding.tolist(), top_k=top_k, include_metadata=True)
+            logger.info(f"Semantic search took {time.time() - start_time:.2f}s")
+            logger.info(f"Memory after semantic search: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
+            return results["matches"]
+        except Exception as e:
+            logger.error(f"Search attempt {attempt + 1} failed: {e}")
+            if attempt == 2:
+                raise
+            time.sleep(1)
+    return []  # Fallback
 
 def process_query(query: str, relevant_chunks: List[dict]) -> str:
     start_time = time.time()
     logger.info(f"Memory before request: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
+    if psutil.virtual_memory().percent > 90:
+        raise HTTPException(status_code=500, detail="Memory overload")
     context = "\n".join(chunk["metadata"]["text"] for chunk in relevant_chunks)
     if not context:
         return "No relevant information found in the document."
@@ -152,8 +153,6 @@ def process_query(query: str, relevant_chunks: List[dict]) -> str:
     explanation = f"Answer: {answer} (Confidence: {score:.2f}). Based on document context: {context[:200]}..."
     logger.info(f"Query processing took {time.time() - start_time:.2f}s")
     return explanation
-
-logger.info(f"Starting uvicorn on port {os.environ.get('PORT', 'unknown')}")
 
 @app.post("/api/v1/hackrx/run", response_model=QueryResponse)
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
@@ -193,4 +192,4 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
     logger.info(f"Running uvicorn on port {port}")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=port)
