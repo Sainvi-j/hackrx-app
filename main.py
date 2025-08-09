@@ -44,7 +44,7 @@ def init_models():
     if tokenizer is None:
         logger.info(f"Memory before model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
         try:
-            tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2", model_max_length=32)
+            tokenizer = AutoTokenizer.from_pretrained("sentence-transformers/all-MiniLM-L6-v2", model_max_length=16)
             embed_model = AutoModel.from_pretrained("sentence-transformers/all-MiniLM-L6-v2")
             qa_model = pipeline("question-answering", model="distilbert-base-uncased-distilled-squad")
             logger.info(f"Memory after model load: {psutil.Process().memory_info().rss / 1024 / 1024:.2f} MB")
