@@ -116,7 +116,7 @@ def process_and_embed_document(text: str, doc_id: str):
     init_models() 
     for i in range(0, len(chunks), batch_size):
         batch = chunks[i:i+batch_size]
-        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=32)
+        inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=16)
         with torch.no_grad():
             embeddings = embed_model(**inputs).last_hidden_state.mean(dim=1).numpy()
         vectors = [
