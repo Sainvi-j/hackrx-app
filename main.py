@@ -160,7 +160,6 @@ def process_query(query: str, relevant_chunks: List[dict]) -> str:
 async def run_query(request: QueryRequest, authorization: str = Header(...)):
     start_time = time.time()
     expected_token = f"Bearer {os.environ.get('HACKRX_BEARER_TOKEN')}"
-    logger.info(f"Received Authorization: {authorization}, Expected: {expected_token}")
     if authorization != expected_token:
         raise HTTPException(status_code=401, detail="Invalid authorization token")
     doc_url = request.documents
