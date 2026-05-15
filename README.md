@@ -7,7 +7,7 @@ This app uses:
 - **all-MiniLM-L6-v2** for embeddings.
 - **distilbert-base-uncased-distilled-squad** for question answering.
 - **Pinecone** for vector storage.
-- **PyPDF2** for document parsing.
+- **pdfplumber** for document parsing.
 
 ## Setup
 1. **Install Dependencies**:
